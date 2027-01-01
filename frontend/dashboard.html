@@ -1,0 +1,87 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>UrbanHeat AI dashboard</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{margin:0;background:radial-gradient(at 90% 0,#3a1c22,#0a1422 45%) fixed;color:#eef4f8;font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:1300px;margin:auto;padding:18px}header{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center}
+a{color:#7fe0ac}h1{font-size:26px;margin:0}h2{font-size:17px;margin:0 0 10px}
+.g{display:grid;gap:14px;margin-top:14px;grid-template-columns:repeat(auto-fit,minmax(min(330px,100%),1fr))}
+.s{display:grid;gap:10px;margin-top:14px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.c{background:#12243ad9;border:1px solid #27445f;border-radius:14px;padding:16px;overflow:auto;transition:.25s;animation:up .6s both}
+.c:hover{border-color:#3fbf7f;transform:translateY(-3px)}@keyframes up{from{opacity:0;translate:0 18px}}
+.s b{display:block;font-size:28px}
+button,select{font:inherit;color:inherit;background:#17304c;border:1px solid #2d5070;border-radius:8px;padding:8px 14px;cursor:pointer;transition:.2s}
+button:hover{border-color:#3fbf7f;transform:translateY(-2px)}
+#map{height:520px;border-radius:12px;background:#08111d;margin-top:10px}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:left;padding:6px;border-bottom:1px solid #27445f}tbody tr{cursor:pointer}tbody tr:hover{background:#1c3857}
+label{display:block;margin:8px 0}input{width:100%;accent-color:#3fbf7f}#plot{width:100%}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media print{button,select,#map,label{display:none}body{background:#fff;color:#000}.c{background:#fff;animation:none}}
+.dk{filter:invert(1) hue-rotate(180deg) brightness(.95) contrast(.9)}
+button.on{background:#3fbf7f!important;color:#06140d!important}
+#find{font:inherit;color:inherit;background:transparent;border:1px solid #2d5070;border-radius:8px;padding:8px 12px}
+</style><script src="/theme.js?v=3"></script></head><body><main>
+<header><h1>UrbanHeat AI: Chennai dashboard</h1><nav><a href="/">Home</a> <a href="demo.html">Demo</a> <button onclick="fetch('/api/logout',{method:'POST'}).then(()=>location.href='/')">Log out</button> <button id="csv">Download CSV</button> <button onclick="print()">Save report as PDF</button></nav></header>
+<p id="msg">Loading satellite data…</p>
+<div id="app" hidden>
+<details class="c" style="margin-top:14px"><summary>New here? How to read this dashboard</summary><p><b>LST</b> is how hot the ground and roofs are. <b>NDVI</b> is how green a place is; higher means greener. <b>Score</b> from 0 to 100 shows planting priority. Click a dot, then try the planting scenario.</p></details><div class="s" id="stats"></div>
+<div class="c" style="margin-top:14px"><button data-l="lst" class="on">Temperature</button> <button data-l="ndvi">Vegetation</button> <button data-l="score">Priority</button> <button data-l="night" hidden>Night</button> <select id="base" aria-label="Map look"><option value="d">Dark</option><option value="s">Satellite</option></select><input id="find" list="nm" placeholder="Search an area, e.g. Guindy" aria-label="Search area" style="max-width:300px;accent-color:auto"><datalist id="nm"></datalist> <button id="only">Show hotspots only</button><div id="map"></div><p id="key"></p></div>
+<div class="g">
+<section class="c"><h2>Selected cell</h2><div id="info"></div></section>
+<section class="c"><h2>Where to plant first</h2><table><thead><tr><th>Near</th><th>LST</th><th>NDVI</th><th>Score</th></tr></thead><tbody id="rank"></tbody></table></section>
+<section class="c"><h2>Planting scenario</h2>
+<label>Trees <output></output><input type="range" id="n" min="0" max="20000" step="500" value="5000"></label>
+<label>Crown area per tree (m²) <output></output><input type="range" id="cr" min="10" max="60" value="25"></label>
+<label>Survival (%) <output></output><input type="range" id="sv" min="30" max="100" value="70"></label>
+<label>Assumed cooling per 10 points of new cover (°C) <output></output><input type="range" id="co" min="0.2" max="1.5" step="0.1" value="0.6"></label>
+<div id="sim"></div><button id="save">Save scenario</button><div id="saved"></div></section>
+<section class="c"><h2>Compare cells</h2><select id="a"></select> <select id="b"></select><div id="cmp"></div></section>
+<section class="c"><h2>Vegetation against temperature</h2><svg id="plot" viewBox="0 0 400 240"></svg><p id="corr"></p></section>
+<section class="c"><h2>Ask the data</h2><button data-q="hot">Hottest places?</button> <button data-q="plant">Plant where first?</button> <button data-q="why">About this cell</button><p id="ans"></p></section>
+</div>
+<p>Source: NASA MODIS land surface temperature (about 1 km) and NDVI via ORNL DAAC. LST is not air temperature. NDVI is greenness, not tree canopy. Score = 60% heat + 40% low NDVI. Scenarios are illustrations, not predictions.</p>
+</div></main>
+<script>
+const $=i=>document.getElementById(i);
+const P=[["Ambattur",13.11,80.155],["Anna Nagar",13.085,80.21],["Kolathur",13.124,80.215],["Perambur",13.11,80.245],["Koyambedu",13.07,80.195],["Egmore",13.075,80.26],["Porur",13.035,80.158],["T. Nagar",13.04,80.234],["Mylapore",13.033,80.268],["Guindy",13.008,80.22],["Adyar",13.003,80.256],["Velachery",12.978,80.22]];
+fetch("/api/real").then(r=>{if(r.status==401){location.href="login.html";throw 0}if(!r.ok)throw 0;return r.json()}).then(start).catch(e=>{console.error(e);$("msg").textContent="No satellite data found. Run: python backend/fetch_real_data.py, then restart the server."});
+function start(d){
+ const C=d.cells;if(!C.length)throw new Error("empty");
+ C.forEach((c,i)=>{c.id=i;const q=P.reduce((a,b)=>Math.hypot(b[1]-c.lat,b[2]-c.lon)<Math.hypot(a[1]-c.lat,a[2]-c.lon)?b:a);c.name=`${q[0]} #${i+1}`});
+ $("msg").textContent=`Satellite composites from ${d.period}. Area names are approximate.`;$("app").hidden=false;
+ const span=k=>[Math.min(...C.map(c=>c[k])),Math.max(...C.map(c=>c[k]))],S={lst:span("lst"),ndvi:span("ndvi"),score:span("score")};
+ const N=C.filter(c=>c.night!=null).map(c=>c.night),years=C[0].history?Object.keys(C[0].history):[];if(N.length){S.night=[Math.min(...N),Math.max(...N)];document.querySelector("[data-l=night]").hidden=false}
+ const t=(c,k)=>(c[k]-S[k][0])/(S[k][1]-S[k][0]||1),mean=k=>C.reduce((s,c)=>s+c[k],0)/C.length;
+ let sel=C[0],layer="lst",map,base,dots=[];
+ const color=c=>c[layer]==null?"#777":layer=="ndvi"?`hsl(130 60% ${75-t(c,layer)*55}%)`:`hsl(${220-220*t(c,layer)} 80% 52%)`;
+ if(window.L){map=L.map("map").setView([13.05,80.215],12);
+  const tiles=()=>{base&&map.removeLayer(base);base=L.tileLayer($("base").value=="s"?"https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}":"https://tile.openstreetmap.org/{z}/{x}/{y}.png",{className:$("base").value=="d"?"dk":"",attribution:"© OpenStreetMap contributors, Esri"}).addTo(map)};$("base").onchange=tiles;tiles();
+  dots=C.map(c=>L.circle([c.lat,c.lon],{radius:480}).addTo(map).bindTooltip(c.name).on("click",()=>pick(c)));
+ }else $("map").textContent="Map library did not load. Check your internet.";
+ const paint=()=>{dots.forEach((m,i)=>{const c=C[i];m.setStyle({fillColor:color(c),fillOpacity:.7,color:c==sel?"#fff":"#ff3b30",weight:c==sel?4:c.hotspot?2:0})});$("key").textContent=(layer=="ndvi"?"Darker green means more vegetation.":"Blue is low, red is high.")+" Red rings are hotspots."};
+ const tbl=(h,r)=>`<table><tr>${h.map(x=>`<th>${x}</th>`).join("")}</tr>${r.map(a=>`<tr>${a.map(x=>`<td>${x}</td>`).join("")}</tr>`).join("")}</table>`;
+ const calc=()=>{const added=$("n").value*$("cr").value*$("sv").value/100,gain=Math.min(100,added/(926.6**2)*100);return{gain,after:sel.lst-gain/10*$("co").value}};
+ function sim(){["n","cr","sv","co"].forEach(i=>$(i).previousElementSibling.value=$(i).value);const r=calc();$("sim").innerHTML=tbl(["","Now","Scenario"],[["New tree cover","0",r.gain.toFixed(1)+" points"],["Surface temp",sel.lst+" °C",r.after.toFixed(1)+" °C"]])}
+ function pick(c){sel=c;paint();map&&map.panTo([c.lat,c.lon]);$("info").innerHTML=`<h2>${c.name}</h2>`+tbl(["Measure","Value"],[["Surface temperature",c.lst+" °C"],["NDVI",c.ndvi],["Priority score",c.score],["Hotspot",c.hotspot?"Yes":"No"],["Location",c.lat+", "+c.lon],...(c.history?[["Night LST",c.night==null?"No data":c.night+" °C"],...Object.entries(c.history).map(([y,v])=>["Day LST "+y,v+" °C"]),["Years as a hotspot",c.hot_years+" of "+years.length]]:[])]);sim()}
+ $("stats").innerHTML=[["Average LST",mean("lst").toFixed(1)+" °C"],["Highest LST",S.lst[1]+" °C"],["Average NDVI",mean("ndvi").toFixed(2)],["Hotspot cells",C.filter(c=>c.hotspot).length],["Land cells",C.length],...(years.length>1?[["Hot in every year",C.filter(c=>c.hot_years==years.length).length]]:[])].map(([a,b])=>`<div class="c">${a}<b>${b}</b></div>`).join("");
+ $("rank").innerHTML=C.slice(0,10).map(c=>`<tr tabindex="0" data-i="${c.id}"><td>${c.name}</td><td>${c.lst}</td><td>${c.ndvi}</td><td>${c.score}</td></tr>`).join("");
+ $("rank").onclick=$("rank").onkeydown=e=>{if(e.type=="keydown"&&e.key!="Enter")return;const r=e.target.closest("tr");r&&pick(C[r.dataset.i])};
+ document.querySelectorAll("[data-l]").forEach(b=>b.onclick=()=>{layer=b.dataset.l;document.querySelectorAll("[data-l]").forEach(x=>x.classList.toggle("on",x==b));paint()});
+ ["n","cr","sv","co"].forEach(i=>$(i).oninput=sim);
+ $("a").innerHTML=$("b").innerHTML=C.map(c=>`<option value="${c.id}">${c.name}</option>`).join("");$("b").value=C.length-1;
+ const cmp=()=>{const x=C[$("a").value],y=C[$("b").value];$("cmp").innerHTML=tbl(["",x.name,y.name],["lst","ndvi","score"].map(k=>[k.toUpperCase(),x[k],y[k]]))};$("a").onchange=$("b").onchange=cmp;cmp();
+ let saved=[];try{saved=JSON.parse(localStorage.getItem("uhr")||"[]")}catch(e){}
+ const show=()=>$("saved").innerHTML=saved.length?tbl(["Cell","Trees","LST after"],saved):"";
+ $("save").onclick=()=>{saved=[[sel.name,$("n").value,calc().after.toFixed(1)],...saved].slice(0,5);try{localStorage.setItem("uhr",JSON.stringify(saved))}catch(e){}show()};show();
+ $("plot").innerHTML=C.map(c=>`<circle cx="${20+t(c,"ndvi")*360}" cy="${220-t(c,"lst")*200}" r="3" fill="#ff7a45"/>`).join("")+`<text x="20" y="238" fill="#9bb0c4" font-size="11">NDVI ${S.ndvi[0]} to ${S.ndvi[1]}; higher dots are hotter</text>`;
+ const mx=mean("ndvi"),my=mean("lst"),sum=f=>C.reduce((s,c)=>s+f(c),0),r=sum(c=>(c.ndvi-mx)*(c.lst-my))/Math.sqrt(sum(c=>(c.ndvi-mx)**2)*sum(c=>(c.lst-my)**2)||1);
+ $("corr").textContent=`Correlation r = ${r.toFixed(2)}. A negative value means greener cells tend to be cooler. It does not prove cause.`;
+ document.querySelectorAll("[data-q]").forEach(b=>b.onclick=()=>{const q=b.dataset.q;$("ans").textContent=q=="hot"?[...C].sort((a,b)=>b.lst-a.lst).slice(0,3).map(c=>`${c.name}: ${c.lst} °C`).join("; "):q=="plant"?C.slice(0,3).map(c=>`${c.name}: score ${c.score}`).join("; "):`${sel.name} is ${(sel.lst-my).toFixed(1)} °C from the average, with NDVI ${sel.ndvi} against an average of ${mx.toFixed(2)}.`});
+ $("csv").onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["name,lat,lon,lst,night,ndvi,score,hotspot,hot_years\n"+C.map(c=>[c.name,c.lat,c.lon,c.lst,c.night,c.ndvi,c.score,c.hotspot,c.hot_years].join()).join("\n")],{type:"text/csv"}));a.download="urbanheat-chennai.csv";a.click()};
+ $("nm").innerHTML=C.map(c=>`<option value="${c.name}">`).join("");
+ $("find").onchange=()=>{const v=$("find").value.trim().toLowerCase(),c=v&&(C.find(c=>c.name.toLowerCase()==v)||C.find(c=>c.name.toLowerCase().startsWith(v)));if(c){pick(c);map&&map.setView([c.lat,c.lon],14)}};
+ let only=false;$("only").onclick=()=>{only=!only;$("only").textContent=only?"Show all cells":"Show hotspots only";dots.forEach((m,i)=>only&&!C[i].hotspot?m.remove():m.addTo(map))};
+ pick(sel);
+}
+</script></body></html>
