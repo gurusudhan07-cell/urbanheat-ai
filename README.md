@@ -1,6 +1,8 @@
 # UrbanHeat AI
 Urban heat island mapping and tree planting planner for Chennai.
 
+Live link : https://gurusudhan07-cell.github.io/urbanheat-ai/
+
 ## Run (Python 3.10+)
 Windows: double-click run.bat. Dashboard: http://127.0.0.1:8000/dashboard.html
 
